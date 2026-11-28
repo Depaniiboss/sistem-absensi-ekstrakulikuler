@@ -4,9 +4,23 @@ declare(strict_types=1);
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
-$user = $_SESSION['user'] ?? null;
-if (!$user) {
+$sessionUser = $_SESSION['user'] ?? null;
+if (!$sessionUser) {
     header('Location: auth/login.php');
+    exit;
+}
+
+require_once __DIR__ . '/../config/auth.php';
+try {
+    $pdo = require __DIR__ . '/../config/database.php';
+    $user = refresh_authenticated_user($pdo);
+} catch (Throwable $exception) {
+    error_log('Ruang Ekskul verifikasi sesi: ' . $exception->getMessage());
+    http_response_code(503);
+    exit('Akses ditangguhkan karena status akun tidak dapat diverifikasi. Periksa database lalu coba lagi.');
+}
+if (!$user) {
+    header('Location: ../auth/login.php');
     exit;
 }
 if (($user['role'] ?? '') === 'admin') {
@@ -35,7 +49,6 @@ $attendanceSummary = ['hadir' => 0, 'izin' => 0, 'sakit' => 0, 'alpa' => 0];
 $attendanceHistory = [];
 $csrfToken = $_SESSION['csrf_token'] ??= bin2hex(random_bytes(32));
 try {
-    $pdo = require __DIR__ . '/../config/database.php';
     $catalog = $pdo->query(
         'SELECT x.id_extra, x.nama_extra, x.deskripsi,
                 COALESCE(p.nama_pembina, "Belum ditentukan") AS nama_pembina,

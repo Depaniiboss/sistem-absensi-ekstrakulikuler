@@ -2,9 +2,8 @@
 declare(strict_types=1);
 
 session_start();
-$user = $_SESSION['user'] ?? null;
-$isPembina = ($user['role'] ?? '') === 'pembina';
-if (!$user || !in_array(($user['role'] ?? ''), ['admin', 'pembina'], true)) {
+$sessionUser = $_SESSION['user'] ?? null;
+if (!$sessionUser) {
     header('Location: ../auth/login.php');
     exit;
 }
@@ -15,8 +14,20 @@ try {
     $pdo = require __DIR__ . '/../config/database.php';
 } catch (Throwable $exception) {
     error_log('Ruang Ekskul database: ' . $exception->getMessage());
-    $dbError = 'Database belum dapat dihubungi. Periksa nama database dan layanan MySQL di Laragon.';
+    http_response_code(503);
+    exit('Akses ditangguhkan karena status akun tidak dapat diverifikasi. Periksa database lalu coba lagi.');
 }
+require_once __DIR__ . '/../config/auth.php';
+$user = refresh_authenticated_user($pdo);
+if (!$user) {
+    header('Location: ../auth/login.php');
+    exit;
+}
+if (!in_array(($user['role'] ?? ''), ['admin', 'pembina'], true)) {
+    header('Location: ../index.php');
+    exit;
+}
+$isPembina = ($user['role'] ?? '') === 'pembina';
 if ($pdo) {
     try {
         $readOnlyRole = $pdo->prepare('SELECT id_role FROM role WHERE nama_role = :nama LIMIT 1');
@@ -87,108 +98,125 @@ function ensure_account_profile_role(PDO $pdo, int $userId, string $roleName): v
     }
 }
 
-$modules = [
-    'anggota' => [
-        'label' => 'Anggota Ekskul', 'table' => 'anggota_ekskul', 'pk' => 'id_siswa', 'insert_only' => true,
-        'fields' => [
-            ['name' => 'id_siswa', 'label' => 'Siswa', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_siswa AS id, CONCAT(nama_siswa, " (", nis, ")") AS label FROM siswa ORDER BY nama_siswa'],
-            ['name' => 'id_extra', 'label' => 'Ekstrakurikuler', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_extra AS id, nama_extra AS label FROM ekstrakurikuler ORDER BY nama_extra'],
-            ['name' => 'tanggal_daftar', 'label' => 'Tanggal daftar', 'type' => 'date', 'required' => true],
-            ['name' => 'status', 'label' => 'Status anggota', 'type' => 'select', 'required' => true, 'options' => ['aktif' => 'Aktif', 'nonaktif' => 'Nonaktif']],
+function build_modules(?string $jurusanOptionsSql): array
+{
+    return [
+        'anggota' => [
+            'label' => 'Anggota Ekskul',
+            'table' => 'anggota_ekskul',
+            'pk' => 'id_siswa',
+            'insert_only' => true,
+            'fields' => [
+                ['name' => 'id_siswa', 'label' => 'Siswa', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_siswa AS id, CONCAT(nama_siswa, " (", nis, ")") AS label FROM siswa ORDER BY nama_siswa'],
+                ['name' => 'id_extra', 'label' => 'Ekstrakurikuler', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_extra AS id, nama_extra AS label FROM ekstrakurikuler ORDER BY nama_extra'],
+                ['name' => 'tanggal_daftar', 'label' => 'Tanggal daftar', 'type' => 'date', 'required' => true],
+                ['name' => 'status', 'label' => 'Status anggota', 'type' => 'select', 'required' => true, 'options' => ['aktif' => 'Aktif', 'nonaktif' => 'Nonaktif']],
+            ],
+            'columns' => ['nis' => 'NIS', 'nama_siswa' => 'Siswa', 'nama_extra' => 'Ekstrakurikuler', 'tanggal_daftar' => 'Tanggal daftar', 'status' => 'Status'],
+            'list_sql' => 'SELECT ae.id_siswa, ae.id_extra, m.nis, m.nama_siswa, x.nama_extra, ae.tanggal_daftar, ae.status FROM anggota_ekskul ae INNER JOIN siswa m ON m.id_siswa = ae.id_siswa INNER JOIN ekstrakurikuler x ON x.id_extra = ae.id_extra ORDER BY x.nama_extra, m.nama_siswa',
         ],
-        'columns' => ['nis' => 'NIS', 'nama_siswa' => 'Siswa', 'nama_extra' => 'Ekstrakurikuler', 'tanggal_daftar' => 'Tanggal daftar', 'status' => 'Status'],
-        'list_sql' => 'SELECT ae.id_siswa, ae.id_extra, m.nis, m.nama_siswa, x.nama_extra, ae.tanggal_daftar, ae.status FROM anggota_ekskul ae INNER JOIN siswa m ON m.id_siswa = ae.id_siswa INNER JOIN ekstrakurikuler x ON x.id_extra = ae.id_extra ORDER BY x.nama_extra, m.nama_siswa',
-    ],
-    'pengguna' => [
-        'label' => 'Akun Pengguna', 'table' => 'pengguna', 'pk' => 'id_pengguna',
-        'fields' => [
-            ['name' => 'nama_pengguna', 'label' => 'Nama pengguna', 'type' => 'text', 'required' => true],
-            ['name' => 'nisn', 'label' => 'NISN login', 'type' => 'text', 'required' => true],
-            ['name' => 'email', 'label' => 'Gmail', 'type' => 'email', 'nullable' => true, 'help' => 'Wajib diisi untuk akun siswa; siswa dapat masuk dengan NISN atau Gmail.'],
-            ['name' => 'id_role', 'label' => 'Peran', 'type' => 'foreign', 'required' => true, 'options_sql' => "SELECT id_role AS id, nama_role AS label FROM role WHERE nama_role IN ('admin', 'pembina', 'pengguna', 'siswa') ORDER BY FIELD(nama_role, 'admin', 'pembina', 'pengguna', 'siswa')"],
-            ['name' => 'password_hash', 'label' => 'Kata sandi', 'type' => 'password', 'nullable' => true, 'help' => 'Kosongkan untuk akun siswa baru agar siswa dapat membuat kata sandinya sendiri; saat mengubah akun, biarkan kosong agar kata sandi tetap.'],
+        'pengguna' => [
+            'label' => 'Akun Pengguna',
+            'table' => 'pengguna',
+            'pk' => 'id_pengguna',
+            'fields' => [
+                ['name' => 'nama_pengguna', 'label' => 'Nama pengguna', 'type' => 'text', 'required' => true],
+                ['name' => 'nisn', 'label' => 'NISN login', 'type' => 'text', 'required' => true],
+                ['name' => 'email', 'label' => 'Gmail', 'type' => 'email', 'nullable' => true, 'help' => 'Wajib diisi untuk akun siswa; siswa dapat masuk dengan NISN atau Gmail.'],
+                ['name' => 'id_role', 'label' => 'Peran', 'type' => 'foreign', 'required' => true, 'options_sql' => "SELECT id_role AS id, nama_role AS label FROM role WHERE nama_role IN ('admin', 'pembina', 'pengguna', 'siswa') ORDER BY FIELD(nama_role, 'admin', 'pembina', 'pengguna', 'siswa')"],
+                ['name' => 'password_hash', 'label' => 'Kata sandi', 'type' => 'password', 'nullable' => true, 'help' => 'Kosongkan untuk akun siswa baru agar siswa dapat membuat kata sandinya sendiri; saat mengubah akun, biarkan kosong agar kata sandi tetap.'],
+            ],
+            'columns' => ['nama_pengguna' => 'Nama', 'nisn' => 'NISN login', 'email' => 'Gmail', 'nama_role' => 'Role', 'profil_terkait' => 'Profil terkait'],
+            'list_sql' => 'SELECT p.id_pengguna, p.nama_pengguna, p.nisn, p.email, r.nama_role, CASE r.nama_role WHEN "pembina" THEN COALESCE(b.nama_pembina, "Profil belum ditautkan") WHEN "siswa" THEN COALESCE(s.nama_siswa, "Profil belum ditautkan") WHEN "pengguna" THEN "Pengguna (baca saja)" ELSE "Administrator" END AS profil_terkait FROM pengguna p INNER JOIN role r ON r.id_role = p.id_role LEFT JOIN pembina b ON b.id_pengguna = p.id_pengguna LEFT JOIN siswa s ON s.id_pengguna = p.id_pengguna ORDER BY r.id_role, p.nama_pengguna',
         ],
-        'columns' => ['nama_pengguna' => 'Nama', 'nisn' => 'NISN login', 'email' => 'Gmail', 'nama_role' => 'Role', 'profil_terkait' => 'Profil terkait'],
-        'list_sql' => 'SELECT p.id_pengguna, p.nama_pengguna, p.nisn, p.email, r.nama_role, CASE r.nama_role WHEN "pembina" THEN COALESCE(b.nama_pembina, "Profil belum ditautkan") WHEN "siswa" THEN COALESCE(s.nama_siswa, "Profil belum ditautkan") WHEN "pengguna" THEN "Pengguna (baca saja)" ELSE "Administrator" END AS profil_terkait FROM pengguna p INNER JOIN role r ON r.id_role = p.id_role LEFT JOIN pembina b ON b.id_pengguna = p.id_pengguna LEFT JOIN siswa s ON s.id_pengguna = p.id_pengguna ORDER BY r.id_role, p.nama_pengguna',
-    ],
-    'siswa' => [
-        'label' => 'Data Siswa', 'table' => 'siswa', 'pk' => 'id_siswa',
-        'fields' => [
-            ['name' => 'nis', 'label' => 'NIS', 'type' => 'text', 'required' => true],
-            ['name' => 'nama_siswa', 'label' => 'Nama siswa', 'type' => 'text', 'required' => true],
-            ['name' => 'kelas', 'label' => 'Kelas', 'type' => 'text', 'required' => true],
-            ['name' => 'jurusan', 'label' => 'Jurusan', 'type' => 'select', 'required' => true, 'options_sql' => $jurusanOptionsSql],
-            ['name' => 'jenis_kelamin', 'label' => 'Jenis kelamin', 'type' => 'select', 'required' => true, 'options' => ['L' => 'Laki-laki', 'P' => 'Perempuan']],
-            ['name' => 'no_tlp', 'label' => 'Nomor telepon', 'type' => 'text', 'nullable' => true],
+        'siswa' => [
+            'label' => 'Data Siswa',
+            'table' => 'siswa',
+            'pk' => 'id_siswa',
+            'fields' => [
+                ['name' => 'nis', 'label' => 'NIS', 'type' => 'text', 'required' => true],
+                ['name' => 'nama_siswa', 'label' => 'Nama siswa', 'type' => 'text', 'required' => true],
+                ['name' => 'kelas', 'label' => 'Kelas', 'type' => 'text', 'required' => true],
+                ['name' => 'jurusan', 'label' => 'Jurusan', 'type' => 'select', 'required' => true, 'options_sql' => $jurusanOptionsSql],
+                ['name' => 'id_pengguna', 'label' => 'Akun login siswa', 'type' => 'foreign', 'nullable' => true, 'options_sql' => "SELECT id_pengguna AS id, CONCAT(nama_pengguna, ' — ', nisn) AS label FROM pengguna WHERE id_role = (SELECT id_role FROM role WHERE nama_role = 'siswa') ORDER BY nama_pengguna"],
+                ['name' => 'jenis_kelamin', 'label' => 'Jenis kelamin', 'type' => 'select', 'required' => true, 'options' => ['L' => 'Laki-laki', 'P' => 'Perempuan']],
+                ['name' => 'no_tlp', 'label' => 'Nomor telepon', 'type' => 'text', 'nullable' => true],
+            ],
+            'columns' => ['nis' => 'NIS', 'nama_siswa' => 'Nama', 'kelas' => 'Kelas', 'jurusan' => 'Jurusan', 'jenis_kelamin' => 'JK', 'no_tlp' => 'Telepon'],
+            'list_sql' => 'SELECT s.id_siswa, s.nis, s.nama_siswa, s.kelas, s.jurusan, s.jenis_kelamin, s.no_tlp FROM siswa s ORDER BY s.nama_siswa',
         ],
-        'columns' => ['nis' => 'NIS', 'nama_siswa' => 'Nama', 'kelas' => 'Kelas', 'jurusan' => 'Jurusan', 'jenis_kelamin' => 'JK', 'no_tlp' => 'Telepon'],
-        'list_sql' => 'SELECT s.id_siswa, s.nis, s.nama_siswa, s.kelas, s.jurusan, s.jenis_kelamin, s.no_tlp FROM siswa s ORDER BY s.nama_siswa',
-    ],
-'pembina' => [
-        'label' => 'Data Pembina', 'table' => 'pembina', 'pk' => 'id_pembina',
-        'fields' => [
-            ['name' => 'nip', 'label' => 'NIP', 'type' => 'text', 'nullable' => true],
-            ['name' => 'id_pengguna', 'label' => 'Akun login pembina', 'type' => 'foreign', 'nullable' => true, 'options_sql' => "SELECT id_pengguna AS id, CONCAT(nama_pengguna, ' — ', nisn) AS label FROM pengguna WHERE id_role = (SELECT id_role FROM role WHERE nama_role = 'pembina') ORDER BY nama_pengguna"],
-            ['name' => 'nama_pembina', 'label' => 'Nama pembina', 'type' => 'text', 'required' => true],
-            ['name' => 'no_tlp', 'label' => 'Nomor telepon', 'type' => 'text', 'nullable' => true],
-            ['name' => 'email', 'label' => 'Email', 'type' => 'email', 'nullable' => true],
+        'pembina' => [
+            'label' => 'Data Pembina',
+            'table' => 'pembina',
+            'pk' => 'id_pembina',
+            'fields' => [
+                ['name' => 'nip', 'label' => 'NIP', 'type' => 'text', 'nullable' => true],
+                ['name' => 'id_pengguna', 'label' => 'Akun login pembina', 'type' => 'foreign', 'nullable' => true, 'options_sql' => "SELECT id_pengguna AS id, CONCAT(nama_pengguna, ' — ', nisn) AS label FROM pengguna WHERE id_role = (SELECT id_role FROM role WHERE nama_role = 'pembina') ORDER BY nama_pengguna"],
+                ['name' => 'nama_pembina', 'label' => 'Nama pembina', 'type' => 'text', 'required' => true],
+                ['name' => 'no_tlp', 'label' => 'Nomor telepon', 'type' => 'text', 'nullable' => true],
+                ['name' => 'email', 'label' => 'Email', 'type' => 'email', 'nullable' => true],
+            ],
+            'columns' => ['nip' => 'NIP', 'nama_pembina' => 'Nama', 'no_tlp' => 'Telepon', 'email' => 'Email', 'akun_login' => 'NISN / Gmail akun'],
+            'list_sql' => 'SELECT b.id_pembina, b.nip, b.nama_pembina, b.no_tlp, b.email, COALESCE(CONCAT(p.nisn, " / ", p.email), p.nisn, p.email, "Belum ditautkan") AS akun_login FROM pembina b LEFT JOIN pengguna p ON p.id_pengguna = b.id_pengguna ORDER BY b.nama_pembina',
         ],
-        'columns' => ['nip' => 'NIP', 'nama_pembina' => 'Nama', 'no_tlp' => 'Telepon', 'email' => 'Email', 'akun_login' => 'NISN / Gmail akun'],
-        'list_sql' => 'SELECT b.id_pembina, b.nip, b.nama_pembina, b.no_tlp, b.email, COALESCE(CONCAT(p.nisn, " / ", p.email), p.nisn, p.email, "Belum ditautkan") AS akun_login FROM pembina b LEFT JOIN pengguna p ON p.id_pengguna = b.id_pengguna ORDER BY b.nama_pembina',
-    ],
-    'ekskul' => [
-        'label' => 'Ekstrakurikuler', 'table' => 'ekstrakurikuler', 'pk' => 'id_extra',
-        'fields' => [
-            ['name' => 'nama_extra', 'label' => 'Nama ekstrakurikuler', 'type' => 'text', 'required' => true],
-            ['name' => 'deskripsi', 'label' => 'Deskripsi', 'type' => 'textarea', 'nullable' => true],
-            ['name' => 'id_pembina', 'label' => 'Pembina', 'type' => 'foreign', 'nullable' => true, 'options_sql' => 'SELECT id_pembina AS id, nama_pembina AS label FROM pembina ORDER BY nama_pembina'],
+        'ekskul' => [
+            'label' => 'Ekstrakurikuler',
+            'table' => 'ekstrakurikuler',
+            'pk' => 'id_extra',
+            'fields' => [
+                ['name' => 'nama_extra', 'label' => 'Nama ekstrakurikuler', 'type' => 'text', 'required' => true],
+                ['name' => 'deskripsi', 'label' => 'Deskripsi', 'type' => 'textarea', 'nullable' => true],
+                ['name' => 'id_pembina', 'label' => 'Pembina', 'type' => 'foreign', 'nullable' => true, 'options_sql' => 'SELECT id_pembina AS id, nama_pembina AS label FROM pembina ORDER BY nama_pembina'],
+            ],
+            'columns' => ['nama_extra' => 'Nama ekskul', 'nama_pembina' => 'Pembina', 'deskripsi' => 'Deskripsi'],
+            'list_sql' => 'SELECT x.id_extra, x.nama_extra, COALESCE(p.nama_pembina, "Belum ditentukan") AS nama_pembina, x.deskripsi FROM ekstrakurikuler x LEFT JOIN pembina p ON p.id_pembina = x.id_pembina ORDER BY x.nama_extra',
         ],
-        'columns' => ['nama_extra' => 'Nama ekskul', 'nama_pembina' => 'Pembina', 'deskripsi' => 'Deskripsi'],
-        'list_sql' => 'SELECT x.id_extra, x.nama_extra, COALESCE(p.nama_pembina, "Belum ditentukan") AS nama_pembina, x.deskripsi FROM ekstrakurikuler x LEFT JOIN pembina p ON p.id_pembina = x.id_pembina ORDER BY x.nama_extra',
-    ],
-    'jadwal' => [
-        'label' => 'Jadwal Kegiatan', 'table' => 'jadwal', 'pk' => 'id_jadwal',
-        'fields' => [
-            ['name' => 'id_extra', 'label' => 'Ekstrakurikuler', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_extra AS id, nama_extra AS label FROM ekstrakurikuler ORDER BY nama_extra'],
-            ['name' => 'hari', 'label' => 'Hari', 'type' => 'select', 'required' => true, 'options' => ['Senin'=>'Senin','Selasa'=>'Selasa','Rabu'=>'Rabu','Kamis'=>'Kamis','Jumat'=>'Jumat','Sabtu'=>'Sabtu','Minggu'=>'Minggu']],
-            ['name' => 'jam_mulai', 'label' => 'Jam mulai', 'type' => 'time', 'required' => true],
-            ['name' => 'jam_selesai', 'label' => 'Jam selesai', 'type' => 'time', 'required' => true],
-            ['name' => 'tempat', 'label' => 'Tempat', 'type' => 'text', 'nullable' => true],
+        'jadwal' => [
+            'label' => 'Jadwal Kegiatan',
+            'table' => 'jadwal',
+            'pk' => 'id_jadwal',
+            'fields' => [
+                ['name' => 'id_extra', 'label' => 'Ekstrakurikuler', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_extra AS id, nama_extra AS label FROM ekstrakurikuler ORDER BY nama_extra'],
+                ['name' => 'hari', 'label' => 'Hari', 'type' => 'select', 'required' => true, 'options' => ['Senin' => 'Senin', 'Selasa' => 'Selasa', 'Rabu' => 'Rabu', 'Kamis' => 'Kamis', 'Jumat' => 'Jumat', 'Sabtu' => 'Sabtu', 'Minggu' => 'Minggu']],
+                ['name' => 'jam_mulai', 'label' => 'Jam mulai', 'type' => 'time', 'required' => true],
+                ['name' => 'jam_selesai', 'label' => 'Jam selesai', 'type' => 'time', 'required' => true],
+                ['name' => 'tempat', 'label' => 'Tempat', 'type' => 'text', 'nullable' => true],
+            ],
+            'columns' => ['nama_extra' => 'Ekstrakurikuler', 'hari' => 'Hari', 'jam_mulai' => 'Mulai', 'jam_selesai' => 'Selesai', 'tempat' => 'Tempat'],
+            'list_sql' => 'SELECT j.id_jadwal, x.nama_extra, j.hari, j.jam_mulai, j.jam_selesai, j.tempat FROM jadwal j INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY FIELD(j.hari,"Senin","Selasa","Rabu","Kamis","Jumat","Sabtu","Minggu"), j.jam_mulai',
         ],
-        'columns' => ['nama_extra' => 'Ekstrakurikuler', 'hari' => 'Hari', 'jam_mulai' => 'Mulai', 'jam_selesai' => 'Selesai', 'tempat' => 'Tempat'],
-        'list_sql' => 'SELECT j.id_jadwal, x.nama_extra, j.hari, j.jam_mulai, j.jam_selesai, j.tempat FROM jadwal j INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY FIELD(j.hari,"Senin","Selasa","Rabu","Kamis","Jumat","Sabtu","Minggu"), j.jam_mulai',
-    ],
-    'sesi' => [
-        'label' => 'Sesi Absensi', 'table' => 'sesi_absensi', 'pk' => 'id_sesi_absensi',
-        'fields' => [
-            ['name' => 'id_jadwal', 'label' => 'Jadwal', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT j.id_jadwal AS id, CONCAT(x.nama_extra, " — ", j.hari, " ", TIME_FORMAT(j.jam_mulai, "%H:%i")) AS label FROM jadwal j INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY x.nama_extra, j.hari'],
-            ['name' => 'tanggal_sesi', 'label' => 'Tanggal sesi', 'type' => 'date', 'required' => true],
-            ['name' => 'topik', 'label' => 'Topik', 'type' => 'text', 'nullable' => true],
+        'sesi' => [
+            'label' => 'Sesi Absensi',
+            'table' => 'sesi_absensi',
+            'pk' => 'id_sesi_absensi',
+            'fields' => [
+                ['name' => 'id_jadwal', 'label' => 'Jadwal', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT j.id_jadwal AS id, CONCAT(x.nama_extra, " — ", j.hari, " ", TIME_FORMAT(j.jam_mulai, "%H:%i")) AS label FROM jadwal j INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY x.nama_extra, j.hari'],
+                ['name' => 'tanggal_sesi', 'label' => 'Tanggal sesi', 'type' => 'date', 'required' => true],
+                ['name' => 'topik', 'label' => 'Topik', 'type' => 'text', 'nullable' => true],
+            ],
+            'columns' => ['nama_extra' => 'Ekstrakurikuler', 'hari' => 'Hari', 'tanggal_sesi' => 'Tanggal', 'topik' => 'Topik', 'nama_pencatat' => 'Dicatat oleh'],
+            'list_sql' => 'SELECT s.id_sesi_absensi, x.nama_extra, j.hari, s.tanggal_sesi, s.topik, COALESCE(p.nama_pengguna, "-") AS nama_pencatat FROM sesi_absensi s INNER JOIN jadwal j ON j.id_jadwal = s.id_jadwal INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra LEFT JOIN pengguna p ON p.id_pengguna = s.dicatat_oleh ORDER BY s.tanggal_sesi DESC, s.id_sesi_absensi DESC',
         ],
-        'columns' => ['nama_extra' => 'Ekstrakurikuler', 'hari' => 'Hari', 'tanggal_sesi' => 'Tanggal', 'topik' => 'Topik', 'nama_pencatat' => 'Dicatat oleh'],
-        'list_sql' => 'SELECT s.id_sesi_absensi, x.nama_extra, j.hari, s.tanggal_sesi, s.topik, COALESCE(p.nama_pengguna, "-") AS nama_pencatat FROM sesi_absensi s INNER JOIN jadwal j ON j.id_jadwal = s.id_jadwal INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra LEFT JOIN pengguna p ON p.id_pengguna = s.dicatat_oleh ORDER BY s.tanggal_sesi DESC, s.id_sesi_absensi DESC',
-    ],
-    'absensi' => [
-        'label' => 'Data Absensi', 'table' => 'absensi', 'pk' => 'id_absensi',
-        'fields' => [
-            ['name' => 'id_sesi_absensi', 'label' => 'Sesi', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT s.id_sesi_absensi AS id, CONCAT(x.nama_extra, " — ", DATE_FORMAT(s.tanggal_sesi, "%d-%m-%Y"), " — ", j.hari) AS label FROM sesi_absensi s INNER JOIN jadwal j ON j.id_jadwal = s.id_jadwal INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY s.tanggal_sesi DESC'],
-            ['name' => 'id_siswa', 'label' => 'Siswa', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_siswa AS id, CONCAT(nama_siswa, " (", nis, ")") AS label FROM siswa ORDER BY nama_siswa'],
-            ['name' => 'keterangan', 'label' => 'Kehadiran', 'type' => 'select', 'required' => true, 'options' => ['hadir'=>'Hadir','izin'=>'Izin','sakit'=>'Sakit','alpa'=>'Alpa']],
+        'absensi' => [
+            'label' => 'Data Absensi',
+            'table' => 'absensi',
+            'pk' => 'id_absensi',
+            'fields' => [
+                ['name' => 'id_sesi_absensi', 'label' => 'Sesi', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT s.id_sesi_absensi AS id, CONCAT(x.nama_extra, " — ", DATE_FORMAT(s.tanggal_sesi, "%d-%m-%Y"), " — ", j.hari) AS label FROM sesi_absensi s INNER JOIN jadwal j ON j.id_jadwal = s.id_jadwal INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY s.tanggal_sesi DESC'],
+                ['name' => 'id_siswa', 'label' => 'Siswa', 'type' => 'foreign', 'required' => true, 'options_sql' => 'SELECT id_siswa AS id, CONCAT(nama_siswa, " (", nis, ")") AS label FROM siswa ORDER BY nama_siswa'],
+                ['name' => 'keterangan', 'label' => 'Kehadiran', 'type' => 'select', 'required' => true, 'options' => ['hadir' => 'Hadir', 'izin' => 'Izin', 'sakit' => 'Sakit', 'alpa' => 'Alpa']],
+            ],
+            'columns' => ['tanggal_sesi' => 'Tanggal', 'nama_extra' => 'Ekstrakurikuler', 'nama_siswa' => 'Siswa', 'keterangan' => 'Kehadiran'],
+            'list_sql' => 'SELECT a.id_absensi, s.tanggal_sesi, x.nama_extra, m.nama_siswa, a.keterangan FROM absensi a INNER JOIN sesi_absensi s ON s.id_sesi_absensi = a.id_sesi_absensi INNER JOIN siswa m ON m.id_siswa = a.id_siswa INNER JOIN jadwal j ON j.id_jadwal = s.id_jadwal INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY s.tanggal_sesi DESC, x.nama_extra, m.nama_siswa',
         ],
-        'columns' => ['tanggal_sesi' => 'Tanggal', 'nama_extra' => 'Ekstrakurikuler', 'nama_siswa' => 'Siswa', 'keterangan' => 'Kehadiran'],
-        'list_sql' => 'SELECT a.id_absensi, s.tanggal_sesi, x.nama_extra, m.nama_siswa, a.keterangan FROM absensi a INNER JOIN sesi_absensi s ON s.id_sesi_absensi = a.id_sesi_absensi INNER JOIN siswa m ON m.id_siswa = a.id_siswa INNER JOIN jadwal j ON j.id_jadwal = s.id_jadwal INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra ORDER BY s.tanggal_sesi DESC, x.nama_extra, m.nama_siswa',
-    ],
-];
+    ];
+}
 
-if ($isPembina) {
-    unset($modules['pengguna'], $modules['siswa'], $modules['pembina'], $modules['ekskul'], $modules['jadwal']);
-}
-if ($isPembina && !$ownedPembinaId) {
-    unset($modules['sesi'], $modules['absensi']);
-}
-if ($isPembina && $ownedPembinaId) {
+function apply_pembina_scope(array &$modules, int $ownedPembinaId): void
+{
     $scopeSesi = 'id_jadwal IN (SELECT j.id_jadwal FROM jadwal j INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra WHERE x.id_pembina = ' . $ownedPembinaId . ')';
     $scopeAbsensi = 'id_sesi_absensi IN (SELECT s.id_sesi_absensi FROM sesi_absensi s INNER JOIN jadwal j ON j.id_jadwal = s.id_jadwal INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra WHERE x.id_pembina = ' . $ownedPembinaId . ')';
+
     $modules['sesi']['scope_sql'] = $scopeSesi;
     $modules['absensi']['scope_sql'] = $scopeAbsensi;
     $modules['sesi']['fields'][0]['options_sql'] = 'SELECT j.id_jadwal AS id, CONCAT(x.nama_extra, " — ", j.hari, " ", TIME_FORMAT(j.jam_mulai, "%H:%i")) AS label FROM jadwal j INNER JOIN ekstrakurikuler x ON x.id_extra = j.id_extra WHERE x.id_pembina = ' . $ownedPembinaId . ' ORDER BY x.nama_extra, j.hari';
@@ -197,6 +225,23 @@ if ($isPembina && $ownedPembinaId) {
     $modules['sesi']['list_sql'] = str_replace(' ORDER BY s.tanggal_sesi DESC', ' WHERE x.id_pembina = ' . $ownedPembinaId . ' ORDER BY s.tanggal_sesi DESC', $modules['sesi']['list_sql']);
     $modules['absensi']['list_sql'] = str_replace(' ORDER BY s.tanggal_sesi DESC, x.nama_extra', ' WHERE x.id_pembina = ' . $ownedPembinaId . ' ORDER BY s.tanggal_sesi DESC, x.nama_extra', $modules['absensi']['list_sql']);
 }
+
+function apply_access_rules(array $modules, bool $isPembina, ?int $ownedPembinaId): array
+{
+    if ($isPembina) {
+        unset($modules['pengguna'], $modules['siswa'], $modules['pembina'], $modules['ekskul'], $modules['jadwal']);
+    }
+    if ($isPembina && !$ownedPembinaId) {
+        unset($modules['sesi'], $modules['absensi']);
+    }
+    if ($isPembina && $ownedPembinaId) {
+        apply_pembina_scope($modules, $ownedPembinaId);
+    }
+
+    return $modules;
+}
+
+$modules = apply_access_rules(build_modules($jurusanOptionsSql), $isPembina, $ownedPembinaId);
 $page = (string) ($_GET['page'] ?? 'dashboard');
 if ($page !== 'dashboard' && $page !== 'rekap' && $page !== 'role' && !isset($modules[$page])) {
     $page = 'dashboard';
@@ -485,4 +530,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
 
 if (($_GET['status'] ?? '') === 'success') {
     $message = 'Data berhasil diperbarui.';
+} elseif (($_GET['status'] ?? '') === 'bulk_success') {
+    $message = 'Absensi semua anggota berhasil disimpan.';
 }

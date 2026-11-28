@@ -47,6 +47,9 @@
         if (icon) {
           icon.classList.toggle('bi-eye', !showPassword);
           icon.classList.toggle('bi-eye-slash', showPassword);
+        } else {
+          const symbol = button.querySelector('span');
+          if (symbol) symbol.textContent = showPassword ? '◎' : '◉';
         }
       });
     });

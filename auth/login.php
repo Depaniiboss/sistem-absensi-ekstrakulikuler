@@ -185,8 +185,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Masuk — Ruang Ekskul</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
   <link rel="stylesheet" href="../asset/style.css">
   <link rel="icon" type="image/svg+xml" href="../asset/ekskul-mark.svg">
   <link rel="stylesheet" href="../asset/auth.css?v=4">
@@ -194,15 +192,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <body class="auth-page">
   <main class="auth-card auth-card--single">
     <section class="auth-form-panel">
-      <button
-        class="theme-toggle auth-theme-toggle"
-        type="button"
-        data-theme-icon
-        aria-label="Beralih ke tema gelap"
-        title="Beralih ke tema gelap"
-        aria-pressed="false">
-        <i class="bi bi-moon-stars-fill" aria-hidden="true"></i>
-      </button>
       <div class="auth-brand">
         <img src="../asset/ekskul-mark.svg" alt="" aria-hidden="true">
         <span>Ruang Ekskul</span>
@@ -234,7 +223,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           <span class="input-group auth-password-control">
             <input
               id="login-password"
-              class="form-control"
               type="password"
               name="password"
               placeholder="Masukkan kata sandi"
@@ -248,7 +236,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               aria-label="Tampilkan kata sandi"
               aria-controls="login-password"
               aria-pressed="false">
-              <i class="bi bi-eye" aria-hidden="true"></i>
+              <span aria-hidden="true">◉</span>
             </button>
           </span>
         </label>

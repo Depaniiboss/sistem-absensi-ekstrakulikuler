@@ -149,6 +149,8 @@ if ($pdo && isset($modules[$page])) {
 $title = $page === 'dashboard' ? 'Dashboard' : ($page === 'rekap' ? 'Rekap Ekstrakurikuler' : ($page === 'role' ? 'Kelola Role' : ($modules[$page]['label'] ?? 'Dashboard')));
 $editMode = is_array($editRow);
 $pageUrl = rawurlencode($page) . '.php';
+$sidebarOnlyPage = in_array($page, ['siswa', 'pembina', 'pengguna'], true)
+    || ($isPembina && in_array($page, ['sesi', 'absensi', 'rekap'], true));
 ?>
 <!doctype html>
 <html lang="id">
@@ -163,7 +165,7 @@ $pageUrl = rawurlencode($page) . '.php';
 </head>
 <body>
 <div class="app">
-  <aside class="sidebar">
+  <aside class="sidebar" id="admin-sidebar">
     <div class="brand"><img src="<?= e($assetPrefix) ?>ekskul-mark.svg" alt="" aria-hidden="true"><div><strong>Ruang Ekskul</strong><small>PORTAL SEKOLAH</small></div></div>
     <div class="nav-label">MENU UTAMA</div>
     <nav class="nav">
@@ -188,15 +190,25 @@ $pageUrl = rawurlencode($page) . '.php';
     <div class="side-bottom">
       <div class="nav-label">AKUN</div>
       <?php $roleDisplay = $isPembina ? 'Pembina' : 'Administrator'; $initials = strtoupper(substr((string)($user['name'] ?? 'A'), 0, 2)); ?>
-      <div class="profile"><div class="avatar"><?= e($initials) ?></div><div><b><?= e($user['name'] ?? $roleDisplay) ?></b><small><?= e($roleDisplay) ?></small></div></div>
-      <a class="logout-btn" href="../auth/logout.php">Keluar</a>
+      <details class="profile-menu sidebar-profile-menu">
+        <summary class="profile-menu-trigger">
+          <span class="profile-avatar sidebar-profile-avatar" aria-hidden="true"><?= e($initials) ?></span>
+          <span class="profile-menu-name"><?= e($user['name'] ?? $roleDisplay) ?></span>
+          <span class="profile-menu-chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="profile-menu-panel">
+          <div class="profile-menu-user"><strong><?= e($user['name'] ?? $roleDisplay) ?></strong><small><?= e($roleDisplay) ?></small></div>
+          <button class="theme-toggle profile-menu-theme" type="button">Tema gelap</button>
+          <a class="profile-menu-link profile-menu-logout" href="../auth/logout.php">Keluar</a>
+        </div>
+      </details>
     </div>
   </aside>
 
   <main class="main">
-    <header class="topbar"><div class="crumb">Ruang Ekskul / <b><?= e($title) ?></b></div><div class="topright"><span class="role-label">Login sebagai <?= e(strtolower($roleDisplay)) ?></span><button class="theme-toggle" type="button" aria-label="Ganti tema">Tema gelap</button><div class="avatar"><?= e($initials) ?></div></div></header>
+    <?php if (!$sidebarOnlyPage): ?><header class="topbar"><button class="mobile-menu" type="button" aria-label="Buka menu navigasi" aria-controls="admin-sidebar" aria-expanded="false">☰</button><div class="crumb">Ruang Ekskul / <b><?= e($title) ?></b></div></header><?php endif; ?>
     <section class="content">
-      <div class="heading"><div><div class="eyebrow">Ruang Ekskul / <?= e($roleDisplay) ?></div><h1><?= e($title) ?></h1><p><?= $isPembina ? 'Kelola pertemuan, absensi, dan rekap ekstrakurikuler yang Anda bina.' : 'Kelola data pengguna, siswa, pembina, dan ekstrakurikuler sekolah.' ?></p></div></div>
+      <div class="heading"><?php if ($sidebarOnlyPage): ?><button class="mobile-menu sidebar-only-menu" type="button" aria-label="Buka menu navigasi" aria-controls="admin-sidebar" aria-expanded="false">☰</button><?php endif; ?><div><div class="eyebrow">Ruang Ekskul / <?= e($roleDisplay) ?></div><h1><?= e($title) ?></h1><p><?= $isPembina ? 'Kelola pertemuan, absensi, dan rekap ekstrakurikuler yang Anda bina.' : 'Kelola data pengguna, siswa, pembina, dan ekstrakurikuler sekolah.' ?></p></div></div>
 
       <?php if ($dbError !== ''): ?>
         <div class="notice error"><?= e($dbError) ?></div>
@@ -210,6 +222,20 @@ $pageUrl = rawurlencode($page) . '.php';
   </main>
 </div>
 <script>
+const menuButton = document.querySelector('.mobile-menu');
+const adminSidebar = document.getElementById('admin-sidebar');
+menuButton?.addEventListener('click', () => {
+  const isOpen = adminSidebar.classList.toggle('open');
+  menuButton.setAttribute('aria-expanded', String(isOpen));
+  menuButton.setAttribute('aria-label', isOpen ? 'Tutup menu navigasi' : 'Buka menu navigasi');
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && adminSidebar.classList.contains('open')) {
+    adminSidebar.classList.remove('open');
+    menuButton.setAttribute('aria-expanded', 'false');
+    menuButton.setAttribute('aria-label', 'Buka menu navigasi');
+  }
+});
 document.querySelectorAll('table').forEach((table) => {
   const wrap = table.closest('.table-scroll');
   if (!wrap || wrap.querySelector('.table-search')) return;

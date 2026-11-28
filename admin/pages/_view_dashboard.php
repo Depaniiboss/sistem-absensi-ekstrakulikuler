@@ -2,7 +2,7 @@
 <?php if (!$isPembina): ?>
   <?php
     $setupSteps = [
-      ['Pembina', 'pembina.php', 'Data Pembina'],
+      ['Pembina', 'pembina.php', 'Pembina'],
       ['Ekstrakurikuler', 'ekskul.php', 'Ekstrakurikuler'],
       ['Jadwal', 'jadwal.php', 'Jadwal'],
       ['Siswa', 'siswa.php', 'Siswa'],
